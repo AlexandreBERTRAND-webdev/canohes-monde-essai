@@ -1,0 +1,37 @@
+name: Publier l'essai
+# Assemble la version 2 sans compte avec les blocs d'un ou plusieurs calculs « Blocs » de canohes-monde, et la publie sur ce site d'essai.
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: "Version du jeu (branche, étiquette ou commit de canohes-monde)", default: "v2" }
+      runs: { description: "Calculs « Blocs », du plus ancien au plus récent", required: true }
+permissions: { contents: read, pages: write, id-token: write, actions: read }
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  publier:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: "${{ steps.pages.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: AlexandreBERTRAND-webdev/canohes-monde, ref: "${{ inputs.ref }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: |
+          set -e
+          mkdir -p site/blocs donnees
+          for id in $RUNS; do
+            rm -rf t && mkdir t && gh run download "$id" -R "$DEPOT" -p 'blocs-*' -D t && for d in t/*/; do cp -r "$d". site/blocs/; done
+            rm -rf t && mkdir t && { gh run download "$id" -R "$DEPOT" -n donnees -D t && cp -r t/. donnees/ || true; }
+          done
+          rm -rf t
+          (cd v2/jeu && npm ci --no-audit --no-fund && SANS_COMPTE=1 DONNEES_COMMUNES=../../donnees node outils/assembler.mjs ../../site blocs/ ../../site/blocs)
+          sed -i 's#<head>#<head><meta name="robots" content="noindex">#' site/index.html
+          grep -c 'noindex' site/index.html; ls site/blocs | wc -l; du -sm site | tee poids.txt
+          [ "$(cut -f1 poids.txt)" -lt 950 ] || { echo "site trop lourd pour GitHub Pages"; exit 1; }
+        env: { RUNS: "${{ inputs.runs }}", DEPOT: AlexandreBERTRAND-webdev/canohes-monde, GH_TOKEN: "${{ github.token }}" }
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+      - id: pages
+        uses: actions/deploy-pages@v4
+        with: { timeout: 1200000 }
